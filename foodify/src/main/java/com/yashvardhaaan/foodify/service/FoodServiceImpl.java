@@ -33,6 +33,9 @@ public class FoodServiceImpl implements FoodService{
     @Autowired
     private  FoodRepository foodRepository;
 
+    @Autowired
+    private FoodImageService foodImageService;
+
     @Value("${aws.s3.bucketname}")
     private String bucketName;
 
@@ -60,12 +63,46 @@ public class FoodServiceImpl implements FoodService{
     }
 
     @Override
-    public FoodResponse addFood(FoodRequest request, MultipartFile file) {
-        FoodEntity newFoodEntity = convertToEntity(request);
-        String imageUrl = uploadFile(file);
-        newFoodEntity.setImageUrl(imageUrl);
-        newFoodEntity = foodRepository.save(newFoodEntity);
-        return  convertToResponse(newFoodEntity);
+    public FoodResponse addFood(
+            FoodRequest request,
+            MultipartFile file
+    ) {
+
+        try {
+
+            FoodEntity food = convertToEntity(request);
+
+            food.setImageStatus("PROCESSING");
+            food.setImageUrl(null);
+
+            // 1. Save immediately
+            food = foodRepository.save(food);
+
+            // 2. Copy file before HTTP request ends
+            byte[] imageBytes = file.getBytes();
+
+            String contentType = file.getContentType();
+
+            String originalFilename = file.getOriginalFilename();
+
+            // 3. Start background processing
+            foodImageService.uploadImageInBackground(
+                    food.getId(),
+                    imageBytes,
+                    contentType,
+                    originalFilename
+            );
+
+            // 4. Return immediately
+            return convertToResponse(food);
+
+        } catch (IOException e) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Unable to process image"
+            );
+        }
     }
 
     @Override
